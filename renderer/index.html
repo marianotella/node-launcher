@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Node Launcher</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div id="app">
+
+  <!-- Titlebar -->
+  <div id="titlebar">
+    <span class="app-title">⬡ Node Launcher</span>
+    <div class="spacer"></div>
+    <div id="dir-display" data-tooltip="Cambiar carpeta raíz">
+      <span class="dir-icon">📁</span>
+      <span class="dir-path" id="dir-path-label">–</span>
+    </div>
+    <button id="scan-btn" data-tooltip="Buscar proyectos Node.js">
+      <span id="scan-icon">⟳</span>
+      Escanear
+    </button>
+  </div>
+
+  <!-- Toolbar -->
+  <div id="toolbar">
+    <div class="search-wrapper">
+      <span class="search-icon">🔍</span>
+      <input type="text" id="search-input" placeholder="Buscar proyectos..." autocomplete="off" spellcheck="false" />
+    </div>
+    <button class="select-all-btn" id="select-all-btn">Seleccionar todos</button>
+    <span id="selected-count">0 seleccionados</span>
+  </div>
+
+  <!-- Main Content -->
+  <div id="content">
+    <div class="empty-state" id="empty-state">
+      <div class="icon">⬡</div>
+      <h3>No hay proyectos todavía</h3>
+      <p>Configurá la carpeta raíz donde tenés tus proyectos y presioná <strong>Escanear</strong>.</p>
+      <div class="hint">Solo aparecen proyectos con script <code>dev</code>, <code>start:dev</code>, <code>start</code> o similares.</div>
+    </div>
+    <div id="projects-grid" style="display:none;"></div>
+  </div>
+
+  <!-- Log Panel -->
+  <div id="log-panel" class="log-collapsed">
+    <div id="log-header">
+      <div id="log-header-left">
+        <button id="log-toggle-btn">▲ LOGS</button>
+        <div id="log-tabs"></div>
+      </div>
+      <div id="log-header-right">
+        <button class="log-ctrl-btn" id="log-copy-btn" data-tooltip="Copiar logs al portapapeles">Copiar</button>
+        <button class="log-ctrl-btn" id="log-clear-btn" data-tooltip="Limpiar log actual">Limpiar</button>
+        <button class="log-ctrl-btn danger" id="stop-all-btn" data-tooltip="Parar todos los servicios">⏹ Parar todos</button>
+      </div>
+    </div>
+    <div id="log-bodies"></div>
+  </div>
+
+  <!-- Bottom Bar -->
+  <div id="bottombar">
+    <div class="bottom-info">
+      <span id="total-count">0</span> proyectos
+      <span id="running-badge" class="hidden">&nbsp;·&nbsp;<span class="running-dot"></span> <span id="running-num">0</span> corriendo</span>
+    </div>
+    <button id="run-btn" disabled>
+      <span class="run-icon">▶</span>
+      Run Dev
+    </button>
+  </div>
+
+</div>
+
+<div id="toast-container"></div>
+<script src="renderer.js"></script>
+</body>
+</html>
