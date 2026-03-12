@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('api', {
   checkoutBranch:      (pp, b)    => ipcRenderer.invoke('checkout-branch', pp, b),
   openInTerminal:      (pp)       => ipcRenderer.invoke('open-in-terminal', pp),
   openExternal:        (url)      => ipcRenderer.invoke('open-external', url),
+  killPort:            (port)     => ipcRenderer.invoke('kill-port', port),
 
   onProcessStarted: (cb) => ipcRenderer.on('process-started', (_e, d) => cb(d)),
   onProcessOutput:  (cb) => ipcRenderer.on('process-output',  (_e, d) => cb(d)),

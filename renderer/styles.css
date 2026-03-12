@@ -171,16 +171,36 @@ html, body {
   color: var(--text-muted); font-family: 'SF Mono','Fira Code',monospace;
 }
 
+.port-badge-wrap {
+  display: inline-flex; align-items: center; gap: 0;
+}
+
+/* Base badge — always full pill */
 .port-badge {
   font-size: 10px; padding: 1px 7px; border-radius: 10px;
   background: rgba(88,166,255,.12); border: 1px solid rgba(88,166,255,.3);
   color: var(--blue); font-family: 'SF Mono','Fira Code',monospace;
   cursor: pointer; transition: background .12s, border-color .12s;
 }
-.port-badge:hover {
-  background: rgba(88,166,255,.22);
-  border-color: rgba(88,166,255,.6);
+.port-badge:hover { background: rgba(88,166,255,.22); }
+
+/* Split style — only when kill button is present and wrapper is hovered */
+.port-killable:hover .port-badge {
+  border-radius: 10px 0 0 10px;
+  border-right: none;
 }
+
+.port-kill-btn {
+  display: none;
+  font-size: 10px; padding: 1px 5px; border-radius: 0 10px 10px 0;
+  background: rgba(248,81,73,.12); border: 1px solid rgba(248,81,73,.3);
+  border-left: none;
+  color: var(--red); cursor: pointer; line-height: 1.4;
+  transition: background .12s;
+}
+.port-kill-btn:hover     { background: rgba(248,81,73,.28); }
+.port-kill-btn:disabled  { opacity: .5; cursor: default; }
+.port-killable:hover .port-kill-btn { display: inline-block; }
 
 .git-badge {
   font-size: 10px; padding: 1px 7px; border-radius: 10px;
@@ -208,6 +228,23 @@ html, body {
 /* ── Card footer ───────────────────────────────────────────────────────────── */
 .card-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .script-selector { display: flex; gap: 4px; flex-wrap: wrap; }
+
+/* Stop button — replaces script tags when service is running */
+.stop-service-btn {
+  flex: 1; text-align: left;
+  font-size: 11px; font-weight: 600; padding: 4px 10px; border-radius: 6px;
+  background: rgba(248,81,73,.12); border: 1px solid rgba(248,81,73,.35);
+  color: var(--red); cursor: pointer;
+  transition: background .12s, border-color .12s;
+}
+.stop-service-btn:hover {
+  background: rgba(248,81,73,.24);
+  border-color: rgba(248,81,73,.65);
+}
+
+/* Running cards are not selectable — hide checkbox, default cursor */
+.project-card.not-selectable { cursor: default; }
+.project-card.not-selectable .card-checkbox { opacity: 0; pointer-events: none; }
 .script-tag {
   font-size: 11px; padding: 2px 8px; border-radius: 12px;
   border: 1px solid var(--border); background: var(--bg-input);
@@ -250,6 +287,23 @@ html, body {
 }
 #log-panel.log-collapsed {
   height: 34px;
+}
+#log-panel.resizing {
+  transition: none;   /* no animation while dragging */
+  user-select: none;
+}
+
+#log-resize-handle {
+  height: 4px;
+  min-height: 4px;
+  cursor: ns-resize;
+  background: transparent;
+  transition: background .15s;
+  flex-shrink: 0;
+}
+#log-resize-handle:hover,
+#log-panel.resizing #log-resize-handle {
+  background: var(--blue);
 }
 
 #log-header {

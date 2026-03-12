@@ -9,6 +9,63 @@ const runningProcesses = new Map()
 const IS_MAC   = process.platform === 'darwin'
 const IS_LINUX = process.platform === 'linux'
 
+// ─── Process killing ──────────────────────────────────────────────────────────
+// pnpm/npm spawn their own child processes (pnpm → node → workers) that may
+// create new process groups, so killing only the shell's group isn't enough.
+// We use pgrep -P to walk the full descendant tree and SIGKILL every node.
+
+function getDescendantPids(pid) {
+  const pids = []
+  const queue = [pid]
+  while (queue.length) {
+    const p = queue.shift()
+    try {
+      const out = execSync(`pgrep -P ${p} 2>/dev/null || true`, { encoding: 'utf8' }).trim()
+      const children = out.split('\n').map(Number).filter(Boolean)
+      pids.push(...children)
+      queue.push(...children)
+    } catch (_) {}
+  }
+  return pids
+}
+
+function killTree(pid) {
+  const descendants = getDescendantPids(pid)
+  // Kill deepest children first, then the root
+  for (const p of [...descendants].reverse()) {
+    try { process.kill(p, 'SIGKILL') } catch (_) {}
+  }
+  try { process.kill(-pid, 'SIGKILL') } catch (_) {}  // process group
+  try { process.kill(pid,  'SIGKILL') } catch (_) {}  // process itself
+}
+
+// For individual stop: SIGTERM first (allows graceful DB connection close, etc.),
+// then hard kill after a short grace period.
+function killGracefully(child, graceMs = 1500) {
+  try { process.kill(-child.pid, 'SIGTERM') } catch (_) {}
+  try { child.kill('SIGTERM') } catch (_) {}
+  const timer = setTimeout(() => killTree(child.pid), graceMs)
+  child.once('exit', () => clearTimeout(timer))
+}
+
+// Kill all tracked processes and clear the map.
+function killAll() {
+  for (const [, { child }] of runningProcesses) killTree(child.pid)
+  runningProcesses.clear()
+}
+
+// ─── Quit handling ────────────────────────────────────────────────────────────
+// On macOS, window-all-closed doesn't quit the app — before-quit does.
+let quitting = false
+app.on('before-quit', (e) => {
+  if (runningProcesses.size === 0 || quitting) return
+  e.preventDefault()
+  quitting = true
+  killAll()
+  // Small delay to let SIGKILL flush before the OS reclaims file descriptors
+  setTimeout(() => app.quit(), 300)
+})
+
 // User's login shell (respects zsh, bash, fish, etc.)
 const USER_SHELL = process.env.SHELL || (IS_MAC ? '/bin/zsh' : '/bin/bash')
 
@@ -94,6 +151,19 @@ function detectPort(projectPath) {
   return null
 }
 
+// ─── Port in use ──────────────────────────────────────────────────────────────
+function isPortInUse(port) {
+  if (!port) return false
+  try {
+    const out = execSync(`lsof -ti :${port}`, {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 1000,
+    }).trim()
+    return out.length > 0
+  } catch {
+    return false // lsof exits 1 when nothing found
+  }
+}
+
 // ─── Package manager ──────────────────────────────────────────────────────────
 function detectPackageManager(projectPath) {
   if (fs.existsSync(path.join(projectPath, 'pnpm-lock.yaml'))) return 'pnpm'
@@ -144,10 +214,12 @@ app.whenReady().then(() => {
 })
 
 app.on('window-all-closed', () => {
-  for (const [, { child }] of runningProcesses) {
-    try { process.kill(-child.pid, 'SIGTERM') } catch (_) { try { child.kill() } catch (_) {} }
+  // On macOS the app stays alive until Cmd+Q (handled by before-quit above).
+  // On Linux/Windows, closing the window quits — kill everything first.
+  if (!IS_MAC) {
+    killAll()
+    app.quit()
   }
-  if (process.platform !== 'darwin') app.quit()
 })
 
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })
@@ -189,7 +261,7 @@ ipcMain.handle('scan-projects', async (_e, rootDir, depth = 1) => {
               defaultScript: runScripts[0],
               packageManager: detectPackageManager(pp),
               gitBranch: getGitBranch(pp),
-              port: detectPort(pp),
+              ...(() => { const p = detectPort(pp); return { port: p, portInUse: isPortInUse(p) } })(),
               hasNodeModules: fs.existsSync(path.join(pp, 'node_modules')),
             })
             continue
@@ -210,10 +282,10 @@ ipcMain.handle('run-projects', async (_e, projects) => {
     const pm = project.packageManager || 'pnpm'
     const pp = project.path
 
-    // Kill existing process for this project
+    // Kill existing process for this project before restarting
     const existing = runningProcesses.get(pp)
     if (existing) {
-      try { process.kill(-existing.child.pid, 'SIGTERM') } catch (_) { try { existing.child.kill() } catch (_) {} }
+      killTree(existing.child.pid)
       runningProcesses.delete(pp)
     }
 
@@ -286,22 +358,37 @@ ipcMain.handle('run-projects', async (_e, projects) => {
 ipcMain.handle('stop-project', (_e, pp) => {
   const entry = runningProcesses.get(pp)
   if (entry) {
-    try { process.kill(-entry.child.pid, 'SIGTERM') } catch (_) { try { entry.child.kill() } catch (_) {} }
+    killGracefully(entry.child)
     runningProcesses.delete(pp)
   }
   return true
 })
 
 ipcMain.handle('stop-all', () => {
-  for (const [, { child }] of runningProcesses) {
-    try { process.kill(-child.pid, 'SIGTERM') } catch (_) { try { child.kill() } catch (_) {} }
-  }
-  runningProcesses.clear()
+  killAll()
   return true
 })
 
 ipcMain.handle('reveal-in-finder', (_e, pp) => shell.showItemInFolder(pp))
 ipcMain.handle('open-external',    (_e, url) => shell.openExternal(url))
+
+ipcMain.handle('kill-port', async (_e, port) => {
+  try {
+    // lsof -ti :PORT returns one PID per line; works on macOS and Linux
+    const out = execSync(`lsof -ti :${port}`, {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim()
+    if (!out) return { killed: 0 }
+    const pids = out.split('\n').map(s => parseInt(s.trim())).filter(Boolean)
+    for (const pid of pids) {
+      try { process.kill(pid, 'SIGKILL') } catch (_) {}
+    }
+    return { killed: pids.length, pids }
+  } catch {
+    // lsof exits with code 1 when nothing is listening on that port
+    return { killed: 0 }
+  }
+})
 
 ipcMain.handle('list-branches', (_e, pp) => {
   try {

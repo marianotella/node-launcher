@@ -142,7 +142,7 @@ function createCard(project) {
   const pmLabel = { pnpm:'⚡pnpm', yarn:'🧶yarn', bun:'🍞bun', npm:'📦npm' }[project.packageManager||'npm']
 
   const card = document.createElement('div')
-  card.className = `project-card fade-in${isSelected?' selected':''}${isRunning?' running':''}`
+  card.className = `project-card fade-in${isSelected?' selected':''}${isRunning?' running not-selectable':''}`
   card.dataset.path = project.path
 
   card.innerHTML = `
@@ -157,18 +157,24 @@ function createCard(project) {
         <div class="card-meta">
           <span class="pm-badge">${pmLabel}</span>
           ${project.gitBranch ? `<span class="git-badge" data-action="branch" data-tooltip="Cambiar rama git">⎇ ${esc(project.gitBranch)}</span>` : ''}
-          ${project.port      ? `<span class="port-badge" data-action="open-port" data-port="${project.port}" data-tooltip="Abrir en el navegador">:${project.port}</span>` : ''}
+          ${project.port ? `
+            <span class="port-badge-wrap${project.portInUse ? ' port-killable' : ''}">
+              <span class="port-badge" data-action="open-port" data-port="${project.port}" data-tooltip="Abrir en el navegador">:${project.port}</span>
+              ${project.portInUse ? `<button class="port-kill-btn" data-action="kill-port" data-port="${project.port}" data-tooltip="Matar proceso en :${project.port}">⊗</button>` : ''}
+            </span>` : ''}
           ${project.version   ? `<span class="card-version">v${esc(project.version)}</span>` : ''}
         </div>
       </div>
     </div>
     <div class="card-footer">
-      <div class="script-selector">
-        ${project.scripts.map(s => `<span class="script-tag${s===activeScript?' active':''}" data-script="${esc(s)}">${esc(s)}</span>`).join('')}
-      </div>
+      ${isRunning
+        ? `<button class="stop-service-btn" data-action="stop" data-tooltip="Parar servicio">⏹ Stop</button>`
+        : `<div class="script-selector">
+            ${project.scripts.map(s => `<span class="script-tag${s===activeScript?' active':''}" data-script="${esc(s)}">${esc(s)}</span>`).join('')}
+           </div>`
+      }
       <div class="card-actions">
         ${!project.hasNodeModules ? '<span class="no-modules-badge" data-tooltip="node_modules no encontrado">⚠ deps</span>' : ''}
-        ${isRunning ? `<button class="card-action-btn stop-btn" data-action="stop" data-tooltip="Parar servicio">⏹</button>` : ''}
         ${isRunning ? `<button class="card-action-btn" data-action="logs" data-tooltip="Ver logs">≡</button>` : ''}
         <button class="card-action-btn" data-action="terminal" data-tooltip="Abrir en terminal">⌨</button>
         <button class="card-action-btn" data-action="finder"   data-tooltip="Mostrar en Finder">⊞</button>
@@ -178,6 +184,7 @@ function createCard(project) {
 
   card.addEventListener('click', (e) => {
     if (e.target.closest('[data-action]') || e.target.closest('[data-script]')) return
+    if (runningSet.has(project.path)) return   // can't select a running project
     toggleSelect(project.path)
   })
 
@@ -199,6 +206,23 @@ function createCard(project) {
       if (a === 'logs')      { setActiveLogTab(project.path); openLogPanel() }
       if (a === 'branch')    showBranchPicker(project.path, btn)
       if (a === 'open-port') window.api.openExternal(`http://localhost:${btn.dataset.port}`)
+      if (a === 'kill-port') {
+        const port = btn.dataset.port
+        btn.textContent = '…'
+        btn.disabled = true
+        window.api.killPort(parseInt(port)).then(res => {
+          if (res.killed > 0) {
+            toast(`Puerto :${port} liberado`, 'success')
+            // Remove kill button — port is now free
+            project.portInUse = false
+            refreshCard(project.path)
+          } else {
+            toast(`Nada corriendo en :${port}`, 'info')
+            btn.textContent = '⊗'
+            btn.disabled = false
+          }
+        })
+      }
     })
   })
 
@@ -230,7 +254,7 @@ function updateSelectedCount() {
 // ── Run ───────────────────────────────────────────────────────────────────────
 async function runSelected() {
   const toRun = allProjects
-    .filter(p => selectedIds.has(p.path))
+    .filter(p => selectedIds.has(p.path) && !runningSet.has(p.path))
     .map(p => ({ ...p, selectedScript: projectScripts[p.path] || p.defaultScript }))
   if (!toRun.length) return
   runBtn.disabled = true
@@ -250,6 +274,11 @@ async function runSelected() {
 // ── Process events ────────────────────────────────────────────────────────────
 function onProcessStarted({ projectPath, name }) {
   runningSet.add(projectPath)
+  // Auto-deselect — running projects can't be re-run
+  if (selectedIds.has(projectPath)) {
+    selectedIds.delete(projectPath)
+    updateSelectedCount()
+  }
   logBuffers[projectPath] = [{ html: `<span style="color:#4ade80;font-weight:600">▶ ${esc(name)} started</span>` }]
   createLogTab(projectPath, name)
   setActiveLogTab(projectPath)
@@ -282,6 +311,9 @@ function onProcessExit({ projectPath, code }) {
 }
 
 // ── Log Panel ─────────────────────────────────────────────────────────────────
+const LOG_MIN_H  = 80
+const LOG_MAX_H  = () => window.innerHeight - 120  // leave room for toolbar + bottombar
+
 function openLogPanel() {
   if (logPanelOpen) return
   logPanelOpen = true
@@ -294,6 +326,35 @@ function toggleLogPanel() {
   logPanel.classList.toggle('log-collapsed', !logPanelOpen)
   logToggleBtn.textContent = logPanelOpen ? '▼ LOGS' : '▲ LOGS'
 }
+
+// ── Resize handle ─────────────────────────────────────────────────────────────
+const logResizeHandle = document.getElementById('log-resize-handle')
+
+logResizeHandle.addEventListener('mousedown', (e) => {
+  if (!logPanelOpen) return
+  e.preventDefault()
+
+  const startY      = e.clientY
+  const startHeight = logPanel.offsetHeight
+
+  logPanel.classList.add('resizing')
+
+  function onMove(e) {
+    // Dragging up (negative delta) → panel grows
+    const delta     = startY - e.clientY
+    const newHeight = Math.min(LOG_MAX_H(), Math.max(LOG_MIN_H, startHeight + delta))
+    logPanel.style.height = newHeight + 'px'
+  }
+
+  function onUp() {
+    logPanel.classList.remove('resizing')
+    document.removeEventListener('mousemove', onMove)
+    document.removeEventListener('mouseup',   onUp)
+  }
+
+  document.addEventListener('mousemove', onMove)
+  document.addEventListener('mouseup',   onUp)
+})
 
 function createLogTab(pp, name) {
   if (logTabs.querySelector(`[data-path="${CSS.escape(pp)}"]`)) return
